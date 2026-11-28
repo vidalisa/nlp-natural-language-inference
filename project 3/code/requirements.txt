@@ -1,0 +1,13 @@
+torch
+transformers
+peft
+datasets
+accelerate
+pyyaml
+scikit-learn
+pandas
+baycomp
+matplotlib
+nltk
+sentencepiece
+sentence-transformers  # optional

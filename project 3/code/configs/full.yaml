@@ -1,0 +1,120 @@
+# Full experiments on Snellius (A100).  sbatch jobs/run.sh full <stage>
+profile: full
+
+paths:
+  data_dir: data                 # shared by both profiles (the data stage is the same)
+  results_dir: results/full
+  adapters_dir: adapters/full    # LoRA adapters; set P3_ADAPTERS_DIR to put them on project space
+
+# --- same sample and folds as Projects 1 and 2 -------------------------------------------
+data:
+  data_seed: 0
+  n_train: 50000        # SNLI training pairs (Project 1)
+  n_pilot: 2000         # SNLI validation pairs: the "pilot" set we choose settings on
+  num_folds: 5
+  cv_seeds: [0, 1, 2]   # 3 x 5-fold CV, as in Projects 1-2
+
+# --- Q1: zero-shot and few-shot prompting (evaluated on the pilot pairs) --------------------
+prompting:
+  models: [qwen-0.5b-instruct, llama-3b-instruct]
+  n_eval: 2000
+  batch_size: 32
+  groups:
+    - name: instruction          # does the instruction / answer format matter? generate or score?
+      instruction: [basic, definitions, question, words]
+      k_shot: 0
+      decoding: [score, greedy]
+    - name: shots                # number and choice of demonstrations, 3 random draws each
+      instruction: basic
+      k_shot: [1, 3, 6, 9]
+      selection: [random, balanced, similar]
+      draw_seed: [0, 1, 2]
+      decoding: score
+    - name: order                # same 6 demonstrations, 6 different orders
+      instruction: basic
+      k_shot: 6
+      selection: balanced
+      draw_seed: 0
+      order_seed: [0, 1, 2, 3, 4, 5]
+      decoding: score
+    - name: sampling             # do sampling parameters matter? (n_samples > 1 = majority vote)
+      instruction: basic
+      k_shot: 0
+      decoding: sample
+      temperature: [0.3, 0.7, 1.0]
+      top_p: [0.9, 1.0]
+      n_samples: [1, 5]
+
+# --- Q2: LoRA (trained on fold 0 of seed 0, evaluated on the pilot pairs) -------------------
+finetune:
+  models: [qwen-0.5b-instruct, llama-3b-instruct]
+  n_eval: 2000
+  base:                          # the course defaults
+    r: 8
+    alpha: 16
+    dropout: 0.05
+    targets: attention           # q, k, v, o projections
+    lr: 2.0e-4
+    epochs: 1
+    batch_size: 32
+    grad_accum: 1
+    train_size: null             # null = the whole fold (40,000 pairs)
+    max_steps: null
+    max_length: 256
+    warmup: 0.03
+    eval_every: 200              # steps between pilot-loss checks (overfitting curve)
+    n_eval_loss: 500
+    seed: 0
+  sweep:                         # each entry changes the base; name must be unique
+    - {name: r8-attention}
+    - {name: r4, r: 4, alpha: 8}
+    - {name: r16, r: 16, alpha: 32}
+    - {name: r32, r: 32, alpha: 64}
+    - {name: r64, r: 64, alpha: 128, models: [qwen-0.5b-instruct]}
+    - {name: targets-qv, targets: qv}
+    - {name: targets-all-linear, targets: all_linear}
+    - {name: lr-5e-5, lr: 5.0e-5, models: [qwen-0.5b-instruct]}
+    - {name: lr-1e-3, lr: 1.0e-3, models: [qwen-0.5b-instruct]}
+    - {name: epochs-2, epochs: 2, models: [qwen-0.5b-instruct]}
+    - {name: n1000, train_size: 1000, eval_every: 5}
+    - {name: n5000, train_size: 5000, eval_every: 25}
+    - {name: n10000, train_size: 10000, eval_every: 50, models: [qwen-0.5b-instruct]}
+    - {name: n20000, train_size: 20000, eval_every: 100, models: [qwen-0.5b-instruct]}
+
+# --- Q4: paraphrases of a balanced sample of the SNLI test split -----------------------------
+paraphrase:
+  model: dipper          # or t5-base (a small paraphraser, to compare)
+  n_per_class: 100
+  lex_diversity: 40      # DIPPER settings from the course script
+  order_diversity: 20
+  top_p: 0.75
+  seed: 42
+
+# --- Q3 + Q4: the chosen systems on the CV folds and the robustness sets ---------------------
+final:
+  cv_seeds: [0, 1, 2]
+  folds: [0, 1, 2, 3, 4]
+  robustness_seed: 0     # robustness sets are run with the 5 fold-systems of this seed
+  max_cv: null           # null = the whole validation fold (10,000 pairs)
+  n_snli_test: 3000      # in-domain reference
+  n_mnli: 3000           # per MNLI split (matched / mismatched), balanced over genres
+  n_hans: 6000           # balanced: 1,000 per heuristic x label
+  systems:
+    # setting: zero_shot / few_shot = the best one on the pilot pairs (from the prompting stage)
+    # lora: best = the best config on the pilot pairs (from the finetune stage)
+    - {name: qwen-zero-shot, model: qwen-0.5b-instruct, setting: zero_shot}
+    - {name: qwen-few-shot,  model: qwen-0.5b-instruct, setting: few_shot}
+    - {name: qwen-lora,      model: qwen-0.5b-instruct, lora: best}
+    - {name: llama-zero-shot, model: llama-3b-instruct, setting: zero_shot}
+    - {name: llama-few-shot,  model: llama-3b-instruct, setting: few_shot}
+    - {name: llama-lora,      model: llama-3b-instruct, lora: best, cv_seeds: [0]}   # 5 trainings instead of 15
+
+# --- Q3 + Q4: the best systems of Projects 1 and 2, on the same folds and evaluation sets ----
+baselines:
+  systems: [p1-a1-r3, p2-bilstm]
+  cv_seeds:                      # Project 1 used seed 0, Project 2 seeds 0-2 for A1_R3 and seed 0 for the BiLSTM
+    p1-a1-r3: [0, 1, 2]
+    p2-bilstm: [0]
+  train_size: null               # null = the whole fold, like in Projects 1-2
+  bilstm_max_epochs: 6
+  fasttext_path: embeddings/wiki-news-300d-1M.vec.zip   # downloaded if missing (~1 GB)

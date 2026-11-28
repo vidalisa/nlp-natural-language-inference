@@ -1,0 +1,7 @@
+data/
+results/
+adapters/
+figures/
+logs/*.out
+__pycache__/
+embeddings/

@@ -1,0 +1,90 @@
+# Small version of full.yaml for the laptop: same code and data, tiny numbers.
+# Only checks that every stage runs and writes its outputs. Don't report these numbers.
+profile: small
+
+paths:
+  data_dir: data
+  results_dir: results/small
+  adapters_dir: adapters/small
+
+data:                   # must stay identical to full.yaml (same folds)
+  data_seed: 0
+  n_train: 50000
+  n_pilot: 2000
+  num_folds: 5
+  cv_seeds: [0, 1, 2]
+
+prompting:
+  models: [qwen-0.5b-instruct]
+  n_eval: 40
+  batch_size: 8
+  groups:
+    - name: instruction
+      instruction: [basic, words]
+      k_shot: 0
+      decoding: [score, greedy]
+    - name: shots
+      instruction: basic
+      k_shot: 3
+      selection: [balanced, similar]
+      decoding: score
+    - name: sampling
+      instruction: basic
+      k_shot: 0
+      decoding: sample
+      temperature: 0.7
+      top_p: 1.0
+      n_samples: 3
+
+finetune:
+  models: [qwen-0.5b-instruct]
+  n_eval: 40
+  base:
+    r: 8
+    alpha: 16
+    dropout: 0.05
+    targets: attention
+    lr: 2.0e-4
+    epochs: 1
+    batch_size: 4
+    grad_accum: 1
+    train_size: 200
+    max_steps: 20
+    max_length: 256
+    warmup: 0.03
+    eval_every: 10
+    n_eval_loss: 20
+    seed: 0
+  sweep:
+    - {name: r8-attention}
+    - {name: r4, r: 4, alpha: 8}
+
+paraphrase:
+  model: t5-base        # DIPPER is too big for a laptop
+  n_per_class: 4
+  lex_diversity: 40
+  order_diversity: 20
+  top_p: 0.9
+  seed: 42
+
+final:
+  cv_seeds: [0]
+  folds: [0]
+  robustness_seed: 0
+  max_cv: 40
+  n_snli_test: 24
+  n_mnli: 24
+  n_hans: 24
+  systems:
+    - {name: qwen-zero-shot, model: qwen-0.5b-instruct, setting: zero_shot}
+    - {name: qwen-few-shot,  model: qwen-0.5b-instruct, setting: few_shot}
+    - {name: qwen-lora,      model: qwen-0.5b-instruct, lora: best}
+
+baselines:
+  systems: [p1-a1-r3, p2-bilstm]
+  cv_seeds:
+    p1-a1-r3: [0]
+    p2-bilstm: [0]
+  train_size: 2000               # tiny, so it runs in a few minutes on a laptop
+  bilstm_max_epochs: 1
+  fasttext_path: embeddings/wiki-news-300d-1M.vec.zip
