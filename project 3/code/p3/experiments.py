@@ -124,8 +124,10 @@ def run_prompting(cfg, device, only_models=None):
 
 # ---------------------------------------------------------------- Q2: LoRA sweep
 
-def lora_hp(cfg, override):
+def lora_hp(cfg, override, model_name=None):
     hp = dict(cfg["finetune"]["base"])
+    # per-model settings, e.g. smaller micro-batches for Llama (same effective batch size)
+    hp.update(cfg["finetune"].get("model_overrides", {}).get(model_name, {}))
     hp.update(override)
     return hp
 
@@ -148,7 +150,7 @@ def run_finetune(cfg, device, only_models=None):
             if run_id in done_ids(csv_path):
                 continue
             override = {k: v for k, v in entry.items() if k not in ["name", "models"]}
-            hp = lora_hp(cfg, override)
+            hp = lora_hp(cfg, override, model_name)
             adapter_dir = os.path.join(cfg["paths"]["adapters_dir"], "sweep", model_name, name)
             print(f"\n=== LoRA {run_id}: {override}")
             if adapter_ready(adapter_dir):
@@ -246,7 +248,7 @@ def run_final(cfg, device, only_models=None):
         uses_lora = "lora" in system
         if uses_lora:
             lora_name = best_lora(cfg, model_name) if system["lora"] == "best" else system["lora"]
-            hp = lora_hp(cfg, lora_override(cfg, lora_name))
+            hp = lora_hp(cfg, lora_override(cfg, lora_name), model_name)
             setting = FT_PREDICT_SETTING
         elif isinstance(system["setting"], str):
             setting = best_setting(cfg, model_name, system["setting"])

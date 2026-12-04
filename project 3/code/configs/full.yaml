@@ -65,6 +65,8 @@ finetune:
     eval_every: 200              # steps between pilot-loss checks (overfitting curve)
     n_eval_loss: 500
     seed: 0
+  model_overrides:                # Llama: 8 x 4 = the same batch of 32, a quarter of the memory
+    llama-3b-instruct: {batch_size: 8, grad_accum: 4}
   sweep:                         # each entry changes the base; name must be unique
     - {name: r8-attention}
     - {name: r4, r: 4, alpha: 8}

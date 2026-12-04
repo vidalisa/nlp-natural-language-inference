@@ -18,14 +18,17 @@ STAGE=$2        # data, prompting, finetune, paraphrase, final or all
 shift 2         # everything after this is passed on to run.py (e.g. --models ...)
 
 # ---- set these once ----------------------------------------------------------------------
-VENV=${VENV:-$HOME/nlp1-student/.venv}                     # your virtual environment
-export HF_HOME=${HF_HOME:-/projects/0/gusr0466/$USER/hf_cache}   # models are big: keep them off $HOME
-export P3_ADAPTERS_DIR=${P3_ADAPTERS_DIR:-/projects/0/gusr0466/$USER/p3-adapters/$PROFILE}
+VENV=${VENV:-$HOME/p3-venv}
+export HF_HOME=${HF_HOME:-/scratch-shared/$USER/hf_cache}
+export P3_ADAPTERS_DIR=${P3_ADAPTERS_DIR:-/scratch-shared/$USER/p3-adapters/$PROFILE}
 # Llama 3.2 is a gated model: accept the licence on huggingface.co and run `huggingface-cli login` once
 # ------------------------------------------------------------------------------------------
 
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 mkdir -p logs
 date '+[%H:%M:%S-%d/%m/%y]'
+module load 2023
+module load Python/3.11.3-GCCcore-12.3.0
 source "$VENV/bin/activate"
 nvidia-smi --query-gpu=name,memory.total --format=csv
 

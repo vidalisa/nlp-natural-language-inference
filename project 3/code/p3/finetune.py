@@ -45,16 +45,35 @@ def encode_example(tokenizer, example, max_length):
 
 
 def collate(batch, pad_id, device):
-    """Right-pad a list of encoded examples into tensors."""
+    """Left-pad a list of encoded examples into tensors.
+
+    Left padding puts every answer at the very end of its row, so the loss only needs the
+    logits of the last few positions (see answer_loss)."""
     length = max(len(b["input_ids"]) for b in batch)
     input_ids, labels, mask = [], [], []
     for b in batch:
         pad = length - len(b["input_ids"])
-        input_ids.append(b["input_ids"] + [pad_id] * pad)
-        labels.append(b["labels"] + [-100] * pad)
-        mask.append([1] * len(b["input_ids"]) + [0] * pad)
+        input_ids.append([pad_id] * pad + b["input_ids"])
+        labels.append([-100] * pad + b["labels"])
+        mask.append([0] * pad + [1] * len(b["input_ids"]))
     return (torch.tensor(input_ids, device=device), torch.tensor(labels, device=device),
             torch.tensor(mask, device=device))
+
+
+def answer_loss(model, input_ids, labels, mask):
+    """Cross-entropy on the answer tokens only, computing logits just for the last positions.
+
+    Same value as model(..., labels=labels).loss, but without materialising a
+    batch x seq_len x vocab logits tensor (that is what ran out of memory for Llama)."""
+    n_answer = int((labels != -100).sum(dim=1).max())          # longest answer in the batch
+    keep = n_answer + 1                                         # logit at t predicts token t+1
+    position_ids = (mask.cumsum(dim=1) - 1).clamp(min=0)        # positions ignore the left padding
+    logits = model(input_ids=input_ids, attention_mask=mask, position_ids=position_ids,
+                   logits_to_keep=keep).logits                  # (batch, keep, vocab)
+    logits = logits[:, :-1, :].float()                          # predictions for the last n_answer tokens
+    targets = labels[:, -n_answer:]
+    return torch.nn.functional.cross_entropy(logits.reshape(-1, logits.size(-1)), targets.reshape(-1),
+                                             ignore_index=-100)
 
 
 @torch.no_grad()
@@ -64,7 +83,7 @@ def mean_loss(model, encoded, batch_size, pad_id, device):
     for start in range(0, len(encoded), batch_size):
         input_ids, labels, mask = collate(encoded[start:start + batch_size], pad_id, device)
         with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=(device == "cuda")):
-            loss = model(input_ids=input_ids, attention_mask=mask, labels=labels).loss
+            loss = answer_loss(model, input_ids, labels, mask)
         total += loss.item() * len(input_ids)
         count += len(input_ids)
     model.train()
@@ -141,7 +160,7 @@ def train_lora(model_name, training, pilot, hp, out_dir, device, log=print):
                         continue
                     input_ids, labels, mask = collate([train_encoded[i] for i in idx], tokenizer.pad_token_id, device)
                     with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=(device == "cuda")):
-                        loss = model(input_ids=input_ids, attention_mask=mask, labels=labels).loss
+                        loss = answer_loss(model, input_ids, labels, mask)
                     (loss / accum).backward()
                     running += loss.item()
                     running_n += 1
